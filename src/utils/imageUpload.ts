@@ -12,6 +12,39 @@ const imageExtensions: Record<string, string> = {
   "image/gif": ".gif",
 };
 
+// Whether a file's first bytes match the image type its MIME type claims.
+// The MIME type comes from the client, so this is what proves it's an image.
+export function hasImageSignature(head: Buffer, mimetype: string) {
+  switch (mimetype) {
+    case "image/png":
+      return head
+        .subarray(0, 8)
+        .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    case "image/jpeg":
+      return head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+    case "image/gif":
+      return ["GIF87a", "GIF89a"].includes(head.toString("ascii", 0, 6));
+    case "image/webp":
+      return (
+        head.toString("ascii", 0, 4) === "RIFF" &&
+        head.toString("ascii", 8, 12) === "WEBP"
+      );
+    default:
+      return false;
+  }
+}
+
+function readHead(filePath: string) {
+  const head = Buffer.alloc(12);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    fs.readSync(fd, head, 0, head.length, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return head;
+}
+
 const uploadsRoot = path.join(process.cwd(), "uploads");
 fs.mkdirSync(uploadsRoot, { recursive: true });
 
@@ -20,7 +53,7 @@ type ImageUploadOptions = {
   folder: string;
   /** Multipart field name holding the image. */
   field: string;
-  /** Error message for an unsupported file type. */
+  /** Error message for an unsupported type, or content that isn't that image type. */
   typeMessage: string;
   /** Error message for a file over 5 MB. */
   sizeMessage: string;
@@ -36,8 +69,9 @@ type ImageUploadOptions = {
 /**
  * Express middleware that accepts one PNG/JPEG/WEBP/GIF image (max 5 MB) in
  * `field` (or up to `maxFiles` of them), stores it under `uploads/<folder>`
- * with a random name and maps multer errors to `AppError`s. Files already
- * written by a request that then fails a limit are removed.
+ * with a random name and maps multer errors to `AppError`s. Each file's
+ * first bytes must match its claimed image type; otherwise, or when a limit
+ * fails, every file the request wrote is removed.
  */
 export const createImageUpload = ({
   folder,
@@ -72,13 +106,29 @@ export const createImageUpload = ({
 
   return (req: Request, res: Response, next: NextFunction) => {
     handler(req, res, (error) => {
-      if (!error) return next();
       const written = Array.isArray(req.files)
         ? req.files
         : req.file
           ? [req.file]
           : [];
-      for (const file of written) fs.rmSync(file.path, { force: true });
+      const removeAll = () => {
+        for (const file of written) fs.rmSync(file.path, { force: true });
+      };
+      if (!error) {
+        try {
+          if (
+            written.every((file) =>
+              hasImageSignature(readHead(file.path), file.mimetype),
+            )
+          )
+            return next();
+        } catch {
+          // Unreadable upload: treat it as not an image.
+        }
+        removeAll();
+        return next(new AppError(400, typeMessage));
+      }
+      removeAll();
       if (error instanceof AppError) return next(error);
       const code = (error as { code?: string }).code;
       if (code === "LIMIT_FILE_SIZE")
