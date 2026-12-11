@@ -99,6 +99,20 @@ test('login is limited to 60 attempts per client IP, including invalid ones', as
   assert.equal((await login('admin@example.com', 'adminPassword', '198.51.100.8')).status, 200);
 });
 
+test('login gives the same answer for an unknown email and a wrong password', async () => {
+  const unknown = await login('nobody@example.com', 'studentPassword');
+  const wrong = await login('student@example.com', 'wrongPassword');
+  assert.equal(unknown.status, 401);
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(await unknown.json(), await wrong.json());
+});
+
+test('the refresh cookie is Secure outside local development', async () => {
+  const response = await login('student@example.com', 'studentPassword');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /refreshToken=.*;\s*Secure/i);
+});
+
 test('requests without a forwarded client IP are not limited by IP', async () => {
   for (let i = 0; i < 61; i++) assert.equal((await login('not-an-email', '')).status, 400);
 });
