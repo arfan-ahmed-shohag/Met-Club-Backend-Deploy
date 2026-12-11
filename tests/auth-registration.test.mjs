@@ -117,6 +117,13 @@ test("registration normalizes required fields, saves all locations, and never pe
     assert.match(response.headers.get("set-cookie"), /refreshToken=.*HttpOnly.*SameSite=Lax/i);
 });
 
+test("registration ignores a profile image URL so outside trackers can't be set", async () => {
+    const { response, body } = await post("/user", { ...valid, email: "photo@example.com", profileImg: "https://tracker.example/pixel.png" });
+    assert.equal(response.status, 201);
+    assert.equal(body.data.profileImg, null);
+    assert.ok(!Object.hasOwn(savedRegistration, "profileImg"));
+});
+
 test("duplicate email returns a field error even when the submitted case differs", async () => {
     const { response, body } = await post("/user", { ...valid, email: "LEGACY@EXAMPLE.COM" });
     assert.equal(response.status, 409);
