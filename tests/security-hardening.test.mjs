@@ -231,3 +231,13 @@ test('database and unexpected errors never leak internal details', async () => {
     console.error = originalError;
   }
 });
+
+test('uploads whose content is not the image type they claim are rejected and removed', async () => {
+  const before = members.length;
+  const schoolsDir = path.join(testDirectory, 'uploads', 'schools');
+  const filesBefore = await readdir(schoolsDir);
+  const disguised = await upload('image', Buffer.from('<html><script>alert(1)</script></html>'), 'image/png', 'photo.png', { nameBn: 'x' });
+  assert.equal(disguised.status, 400);
+  assert.equal(members.length, before);
+  assert.deepEqual(await readdir(schoolsDir), filesBefore, 'the disguised file is removed');
+});
