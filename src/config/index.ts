@@ -7,6 +7,12 @@ export const config = {
   node_env: process.env.NODE_ENV || "development",
   port: process.env.PORT || 5000,
   salt_rounds: process.env.SALT_ROUNDS,
+  // First admin, created on startup only if missing (see utils/seedAdmin.ts).
+  admin: {
+    email: process.env.ADMIN_EMAIL,
+    password: process.env.ADMIN_PASSWORD,
+    name: process.env.ADMIN_NAME,
+  },
   email: process.env.EMAIL,
   email_password: process.env.EMAIL_PASSWORD,
   email_host: process.env.EMAIL_HOST,
