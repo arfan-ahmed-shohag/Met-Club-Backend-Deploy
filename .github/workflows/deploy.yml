@@ -66,4 +66,4 @@ jobs:
             npm run build
 
             # Restart server with PM2
-            pm2 restart met-club-server:5000 || pm2 start dist/index.js --name "myapp"
+            pm2 restart met-club-server:5000 || pm2 start api/server.js --name "met-club-server:5000"
