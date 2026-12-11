@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import { globalErrorHandler } from "./app/errors/globalErrorHandler";
 import notFound from "./app/middlewares/notFound";
 import path from "path";
+import { securityHeaders } from "./app/middlewares/securityHeaders";
 
 const app = express();
 
@@ -12,6 +13,8 @@ const app = express();
 // from a loopback proxy so req.ip is the visitor's IP and can't be spoofed
 // (used by the in-memory visit rate limit).
 app.set("trust proxy", "loopback");
+app.disable("x-powered-by");
+app.use(securityHeaders);
 
 app.use(
   cors({

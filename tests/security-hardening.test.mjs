@@ -190,3 +190,12 @@ test('admin seeding needs ADMIN_EMAIL and a strong ADMIN_PASSWORD, and never tou
     Object.assign(config.admin, original);
   }
 });
+
+test('API responses carry baseline security headers and no Express banner', async () => {
+  const response = await fetch(`${base}/auth/me`);
+  assert.equal(response.headers.get('x-powered-by'), null);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.match(response.headers.get('strict-transport-security'), /max-age=\d+/);
+});
