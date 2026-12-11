@@ -1,0 +1,13 @@
+# Only what the image build needs goes to the Docker daemon.
+.git
+.github
+.vscode
+node_modules
+api
+generated
+uploads
+tests
+deploy
+.env
+.env.*
+*.md
