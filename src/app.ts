@@ -31,8 +31,22 @@ app.use(cookieParser());
 
 app.use("/api/v1", router);
 
-// serve uploaded files
-app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
+// serve uploaded files. No sniffing, and anything but a PDF (which the
+// browser's viewer must be able to open) is sandboxed with no scripts, so an
+// uploaded HTML/SVG file can never run on the API origin.
+app.use(
+  "/uploads",
+  express.static(path.join(process.cwd(), "uploads"), {
+    setHeaders: (res, filePath) => {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      if (path.extname(filePath).toLowerCase() !== ".pdf")
+        res.setHeader(
+          "Content-Security-Policy",
+          "default-src 'none'; img-src 'self'; sandbox",
+        );
+    },
+  }),
+);
 
 app.use(
   "/story-assets",
