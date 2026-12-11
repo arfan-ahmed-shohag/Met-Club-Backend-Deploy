@@ -4,6 +4,7 @@ import multer from "multer";
 import auth from "../../middlewares/auth";
 import { catchAsync } from "../../../utils/catchAsync";
 import sendResponse from "../../../utils/responser";
+import { authCookieOptions } from "../../../utils/authCookies";
 import AppError from "../../errors/appErrors";
 import RequestValidationError from "../../errors/requestValidationError";
 import {
@@ -65,11 +66,16 @@ router.patch(
 
 export const changePassword = catchAsync(
   async (req: UserRequest, res: Response) => {
-    const result = await updatePassword(email(req), req.body);
+    // Every other session is now signed out; this one gets new tokens.
+    const { accessToken, refreshToken } = await updatePassword(
+      email(req),
+      req.body,
+    );
+    res.cookie("refreshToken", refreshToken, authCookieOptions);
     sendResponse(res, {
       statusCode: 200,
       message: "Password updated successfully!",
-      data: result,
+      data: { accessToken },
     });
   },
 );

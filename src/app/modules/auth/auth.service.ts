@@ -2,10 +2,14 @@ import bcrypt from "bcrypt";
 import { config } from "../../../config";
 import { JwtPayload, Secret } from "jsonwebtoken";
 import { prisma } from "../../../lib/prisma";
-import { StringValue } from "ms";
 import AppError from "../../errors/appErrors";
 import { Status } from "../../../../generated/prisma/enums";
-import { jwtGenerator, jwtVerifier } from "../../../utils/jwt";
+import { jwtVerifier } from "../../../utils/jwt";
+import {
+  isCurrentTokenVersion,
+  issueAccessToken,
+  issueTokens,
+} from "../../../utils/authTokens";
 
 import {
   publicUserSelect,
@@ -40,7 +44,7 @@ const loginUser = async (payload: { email: string; password: string }) => {
       email: { equals: payload.email, mode: "insensitive" },
       status: Status.active,
     },
-    select: { email: true, role: true, password: true },
+    select: { email: true, role: true, password: true, tokenVersion: true },
   });
 
   const isPasswordMarched = await bcrypt.compare(
@@ -52,16 +56,10 @@ const loginUser = async (payload: { email: string; password: string }) => {
     throw new AppError(401, INVALID_LOGIN_MESSAGE);
   }
 
-  const accessToken = jwtGenerator({
-    userInfo: { email: isUserExist.email, role: isUserExist.role },
-    createSecretKey: config.jwt.token_secret as Secret,
-    expiresIn: config.jwt.token_expires_in as StringValue,
-  });
-
-  const refreshToken = jwtGenerator({
-    userInfo: { email: isUserExist.email, role: isUserExist.role },
-    createSecretKey: config.jwt.refresh_token_secret as Secret,
-    expiresIn: config.jwt.refresh_token_expires_in as StringValue,
+  const { accessToken, refreshToken } = issueTokens({
+    email: isUserExist.email,
+    role: isUserExist.role,
+    tokenVersion: isUserExist.tokenVersion ?? 0,
   });
 
   return {
@@ -96,26 +94,31 @@ const generateAccessTokenUsingRefreshToken = async (refreshToken: string) => {
     throw new AppError(401, "Unauthorized");
   }
 
+  if (typeof decoded.email !== "string")
+    throw new AppError(401, "Invalid refresh token");
+
   const user = await prisma.user.findUnique({
     where: {
       email: decoded.email,
       status: Status.active,
     },
-    select: { email: true, role: true },
+    select: { email: true, role: true, tokenVersion: true },
   });
 
   if (!user) {
     throw new AppError(401, "Unauthorized");
   }
-
-  const newAccessToken = jwtGenerator({
-    userInfo: { email: user.email, role: user.role },
-    createSecretKey: config.jwt.token_secret as Secret,
-    expiresIn: config.jwt.token_expires_in as StringValue,
-  });
+  // Revoked by a password change since this cookie was issued.
+  if (!isCurrentTokenVersion(decoded, user)) {
+    throw new AppError(401, "Invalid refresh token");
+  }
 
   return {
-    accessToken: newAccessToken,
+    accessToken: issueAccessToken({
+      email: user.email,
+      role: user.role,
+      tokenVersion: user.tokenVersion ?? 0,
+    }),
   };
 };
 
