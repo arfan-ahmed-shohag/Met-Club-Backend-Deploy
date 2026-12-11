@@ -35,7 +35,7 @@ const createSchool = catchAsync(async (req: MulReq, res: Response) => {
         typeof member.imageIndex === "number" ? member.imageIndex : null;
       const file = imgIdx !== null ? files[imgIdx] : undefined;
       if (file) {
-        member.image = `/uploads/${file.filename}`;
+        member.image = `/uploads/schools/${file.filename}`;
       }
       delete member.imageIndex;
       return member;
@@ -89,7 +89,7 @@ const updateSchool = catchAsync(async (req: MulReq, res: Response) => {
         typeof member.imageIndex === "number" ? member.imageIndex : null;
       const file = imgIdx !== null ? files[imgIdx] : undefined;
       if (file) {
-        member.image = `/uploads/${file.filename}`;
+        member.image = `/uploads/schools/${file.filename}`;
       }
       delete member.imageIndex;
       return member;
@@ -124,7 +124,7 @@ const createMember = catchAsync(async (req: MulReq, res: Response) => {
     }
   }
   if (req.file) {
-    payload.image = `/uploads/${req.file.filename}`;
+    payload.image = `/uploads/schools/${req.file.filename}`;
   }
   const result = await SchoolService.createMember(payload);
   sendResponse(res, {
@@ -145,7 +145,7 @@ const updateMember = catchAsync(async (req: MulReq, res: Response) => {
     }
   }
   if (req.file) {
-    payload.image = `/uploads/${req.file.filename}`;
+    payload.image = `/uploads/schools/${req.file.filename}`;
   }
   const result = await SchoolService.updateMember(id, payload);
   sendResponse(res, {
