@@ -112,12 +112,15 @@ const updateStory = catchAsync(async (req: UploadRequest, res: Response) => {
   let result: Awaited<ReturnType<typeof StoryService.updateStory>>;
   try {
     validateFields(fields);
-    result = await StoryService.updateStory(req.params.id || "", {
-      ...fields,
-      ...(req.file
-        ? { imageUrl: `/uploads/stories/${req.file.filename}` }
-        : {}),
-    });
+    result = await StoryService.updateStory(
+      typeof req.params.id === "string" ? req.params.id : "",
+      {
+        ...fields,
+        ...(req.file
+          ? { imageUrl: `/uploads/stories/${req.file.filename}` }
+          : {}),
+      },
+    );
   } catch (error) {
     if (req.file) await removeImage(`/uploads/stories/${req.file.filename}`);
     throw error;
@@ -143,7 +146,9 @@ const updateStory = catchAsync(async (req: UploadRequest, res: Response) => {
 });
 
 const deleteStory = catchAsync(async (req: Request, res: Response) => {
-  const story = await StoryService.deleteStory(req.params.id || "");
+  const story = await StoryService.deleteStory(
+    typeof req.params.id === "string" ? req.params.id : "",
+  );
   if (!story) throw new AppError(404, "Story not found");
   await removeImage(story.imageUrl);
   sendResponse(res, {
