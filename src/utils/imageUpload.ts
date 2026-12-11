@@ -15,15 +15,6 @@ const imageExtensions: Record<string, string> = {
 const uploadsRoot = path.join(process.cwd(), "uploads");
 fs.mkdirSync(uploadsRoot, { recursive: true });
 
-/** Unfiltered multer instance storing files in `uploads/` as `<timestamp>-<original name>`. */
-export const rootUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, callback) => callback(null, uploadsRoot),
-    filename: (_req, file, callback) =>
-      callback(null, `${Date.now()}-${file.originalname}`),
-  }),
-});
-
 type ImageUploadOptions = {
   /** Sub-folder of `uploads/` the file is stored in. */
   folder: string;
@@ -33,14 +24,20 @@ type ImageUploadOptions = {
   typeMessage: string;
   /** Error message for a file over 5 MB. */
   sizeMessage: string;
-  /** Error message for any other multer limit (e.g. more than one file). */
+  /** Error message for any other multer limit (e.g. too many files). */
   limitMessage: string;
+  /**
+   * Accept up to this many images in `field` (multer `.array`, `req.files`)
+   * instead of one (multer `.single`, `req.file`).
+   */
+  maxFiles?: number;
 };
 
 /**
  * Express middleware that accepts one PNG/JPEG/WEBP/GIF image (max 5 MB) in
- * `field`, stores it under `uploads/<folder>` with a random name and maps
- * multer errors to `AppError`s.
+ * `field` (or up to `maxFiles` of them), stores it under `uploads/<folder>`
+ * with a random name and maps multer errors to `AppError`s. Files already
+ * written by a request that then fails a limit are removed.
  */
 export const createImageUpload = ({
   folder,
@@ -48,6 +45,7 @@ export const createImageUpload = ({
   typeMessage,
   sizeMessage,
   limitMessage,
+  maxFiles,
 }: ImageUploadOptions) => {
   const directory = path.join(process.cwd(), "uploads", folder);
   fs.mkdirSync(directory, { recursive: true });
@@ -61,17 +59,26 @@ export const createImageUpload = ({
           randomUUID() + (imageExtensions[file.mimetype] || ".img"),
         ),
     }),
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    limits: { fileSize: 5 * 1024 * 1024, files: maxFiles ?? 1 },
     fileFilter: (_req, file, callback) => {
       if (!imageExtensions[file.mimetype])
         return callback(new AppError(400, typeMessage));
       callback(null, true);
     },
   });
+  const handler = maxFiles
+    ? upload.array(field, maxFiles)
+    : upload.single(field);
 
   return (req: Request, res: Response, next: NextFunction) => {
-    upload.single(field)(req, res, (error) => {
+    handler(req, res, (error) => {
       if (!error) return next();
+      const written = Array.isArray(req.files)
+        ? req.files
+        : req.file
+          ? [req.file]
+          : [];
+      for (const file of written) fs.rmSync(file.path, { force: true });
       if (error instanceof AppError) return next(error);
       const code = (error as { code?: string }).code;
       if (code === "LIMIT_FILE_SIZE")
