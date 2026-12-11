@@ -99,6 +99,20 @@ test('login is limited to 60 attempts per client IP, including invalid ones', as
   assert.equal((await login('admin@example.com', 'adminPassword', '198.51.100.8')).status, 200);
 });
 
+test('login gives the same answer for an unknown email and a wrong password', async () => {
+  const unknown = await login('nobody@example.com', 'studentPassword');
+  const wrong = await login('student@example.com', 'wrongPassword');
+  assert.equal(unknown.status, 401);
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(await unknown.json(), await wrong.json());
+});
+
+test('the refresh cookie is Secure outside local development', async () => {
+  const response = await login('student@example.com', 'studentPassword');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /refreshToken=.*;\s*Secure/i);
+});
+
 test('requests without a forwarded client IP are not limited by IP', async () => {
   for (let i = 0; i < 61; i++) assert.equal((await login('not-an-email', '')).status, 400);
 });
@@ -128,13 +142,13 @@ const upload = (field, buffer, type, name, data) => {
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV4sAAAAASUVORK5CYII=', 'base64');
 
 test('school member uploads accept only images, under random names in uploads/schools', async () => {
-  const html = await upload('image', Buffer.from('<script>alert(1)</script>'), 'text/html', 'evil.html', { nameBn: 'x' });
+  const html = await upload('image', Buffer.from('<script>alert(1)</script>'), 'text/html', 'evil.html', { schoolId: 1, nameBn: 'x' });
   assert.equal(html.status, 400);
   assert.equal(members.length, 0);
   assert.deepEqual(await readdir(path.join(testDirectory, 'uploads', 'schools')), [], 'rejected file is not kept');
   assert.ok(!(await readdir(path.join(testDirectory, 'uploads'))).some((name) => name.endsWith('.html')));
 
-  const ok = await upload('image', png, 'image/png', '../../evil name.png', { nameBn: 'সদস্য' });
+  const ok = await upload('image', png, 'image/png', '../../evil name.png', { schoolId: 1, nameBn: 'সদস্য', nameEn: 'Member', classBn: '৭', classEn: '7' });
   assert.equal(ok.status, 201);
   const image = members.at(-1).image;
   assert.match(image, /^\/uploads\/schools\/[0-9a-f-]{36}\.png$/);
@@ -174,5 +188,98 @@ test('admin seeding needs ADMIN_EMAIL and a strong ADMIN_PASSWORD, and never tou
     assert.ok(await bcrypt.compare('aStrongPassword123', created[0].password));
   } finally {
     Object.assign(config.admin, original);
+  }
+});
+
+test('API responses carry baseline security headers and no Express banner', async () => {
+  const response = await fetch(`${base}/auth/me`);
+  assert.equal(response.headers.get('x-powered-by'), null);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.match(response.headers.get('strict-transport-security'), /max-age=\d+/);
+});
+
+test('CORS allows the Vite dev origin only in local development', async () => {
+  const preflight = (originHeader) => fetch(`${base}/auth/refresh-token`, { method: 'OPTIONS', headers: { Origin: originHeader, 'Access-Control-Request-Method': 'GET' } });
+  assert.equal((await preflight('http://localhost:5173')).headers.get('access-control-allow-origin'), null);
+  assert.equal((await preflight('https://evil.example')).headers.get('access-control-allow-origin'), null);
+  assert.equal((await preflight('https://meteorologyclub.com')).headers.get('access-control-allow-origin'), 'https://meteorologyclub.com');
+});
+
+test('database and unexpected errors never leak internal details', async () => {
+  const badId = await fetch(`${base}/schools/not-a-number`);
+  assert.equal(badId.status, 400);
+  const badIdText = await badId.text();
+  assert.doesNotMatch(badIdText, /prisma|invocation|findUnique/i);
+  assert.equal(JSON.parse(badIdText).errorMessage, 'Validation Error');
+
+  const original = prisma.gameScore.findMany;
+  const originalError = console.error;
+  const logged = [];
+  prisma.gameScore.findMany = async () => { throw new Error('connect ECONNREFUSED db.internal:5432 password=secret'); };
+  console.error = (...args) => logged.push(args);
+  try {
+    const crashed = await fetch(`${base}/game/leaderboard`);
+    assert.equal(crashed.status, 500);
+    const text = await crashed.text();
+    assert.doesNotMatch(text, /ECONNREFUSED|secret|db\.internal/);
+    assert.equal(JSON.parse(text).errorMessage, 'Something went wrong!');
+    assert.equal(logged.length, 1, 'the real error is logged on the server');
+  } finally {
+    prisma.gameScore.findMany = original;
+    console.error = originalError;
+  }
+});
+
+test('uploads whose content is not the image type they claim are rejected and removed', async () => {
+  const before = members.length;
+  const schoolsDir = path.join(testDirectory, 'uploads', 'schools');
+  const filesBefore = await readdir(schoolsDir);
+  const disguised = await upload('image', Buffer.from('<html><script>alert(1)</script></html>'), 'image/png', 'photo.png', { schoolId: 1, nameBn: 'x' });
+  assert.equal(disguised.status, 400);
+  assert.equal(members.length, before);
+  assert.deepEqual(await readdir(schoolsDir), filesBefore, 'the disguised file is removed');
+});
+
+test('publication uploads must really be a PDF and a featured image', async () => {
+  const send = (pdf) => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries({ category: 'flyer', titleBn: 'শিরোনাম', titleEn: 'Title', descriptionBn: 'বর্ণনা', descriptionEn: 'Description' })) form.append(key, value);
+    form.append('pdf', new Blob([pdf], { type: 'application/pdf' }), 'file.pdf');
+    form.append('featuredImage', new Blob([png], { type: 'image/png' }), 'cover.png');
+    return fetch(`${base}/pdf-resources`, { method: 'POST', headers: { Authorization: `Bearer ${token('admin@example.com', 'admin')}` }, body: form });
+  };
+  const fake = await send(Buffer.from('<html><script>alert(1)</script></html>'));
+  assert.equal(fake.status, 400);
+  assert.equal((await fake.json()).errorMessage, 'Only PDF files are supported');
+  const dir = path.join(testDirectory, 'uploads', 'pdf-resources');
+  assert.deepEqual((await readdir(dir)).filter((name) => name !== 'images'), []);
+  assert.deepEqual(await readdir(path.join(dir, 'images')), []);
+
+  const original = prisma.pdfResource.create;
+  prisma.pdfResource.create = async ({ data }) => ({ id: 'p1', ...data });
+  try {
+    assert.equal((await send(Buffer.from('%PDF-1.7\n%%EOF'))).status, 201);
+  } finally {
+    prisma.pdfResource.create = original;
+  }
+});
+
+test('school writes keep only known fields', async () => {
+  const original = prisma.school.create;
+  let saved;
+  prisma.school.create = async ({ data }) => { saved = data; return { id: 9, ...data, members: [] }; };
+  try {
+    const body = { locationKey: 'dhaka', nameBn: 'স্কুল', nameEn: 'School', addressBn: 'ঠিকানা', addressEn: 'Address', descBn: 'বর্ণনা', descEn: 'About', id: 999, createdAt: '2000-01-01', members: [{ nameBn: 'ক', nameEn: 'A', classBn: '৭', classEn: '7', image: 'https://ui-avatars.com/api/?name=A', schoolId: 5, id: 3 }] };
+    const response = await fetch(`${base}/schools`, { method: 'POST', headers: { Authorization: `Bearer ${token('admin@example.com', 'admin')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(response.status, 201);
+    assert.ok(!('id' in saved) && !('createdAt' in saved));
+    assert.deepEqual(saved.members.create, [{ nameBn: 'ক', nameEn: 'A', classBn: '৭', classEn: '7', image: 'https://ui-avatars.com/api/?name=A' }]);
+
+    const badImage = await fetch(`${base}/schools`, { method: 'POST', headers: { Authorization: `Bearer ${token('admin@example.com', 'admin')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, members: [{ nameBn: 'ক', image: 'javascript:alert(1)' }] }) });
+    assert.equal(badImage.status, 400);
+  } finally {
+    prisma.school.create = original;
   }
 });

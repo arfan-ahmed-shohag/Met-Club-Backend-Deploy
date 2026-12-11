@@ -3,9 +3,7 @@ import bcrypt from "bcrypt";
 import { config } from "../../../config";
 import { prisma } from "../../../lib/prisma";
 import { IUser } from "../../../types";
-import { jwtGenerator } from "../../../utils/jwt";
-import { Secret } from "jsonwebtoken";
-import { StringValue } from "ms";
+import { issueTokens } from "../../../utils/authTokens";
 import {
   publicUserSelect,
   toPublicUser,
@@ -62,22 +60,17 @@ const createUser = async (payload: IUser) => {
           division: payload.division,
           district: payload.district,
           thana: payload.thana,
-          profileImg: payload.profileImg,
         },
       },
     },
     select: publicUserSelect,
   });
   const result = toPublicUser(created);
-  const accessToken = jwtGenerator({
-    userInfo: { email: result.email, role: result.role },
-    createSecretKey: config.jwt.token_secret as Secret,
-    expiresIn: config.jwt.token_expires_in as StringValue,
-  });
-  const refreshToken = jwtGenerator({
-    userInfo: { email: result.email, role: result.role },
-    createSecretKey: config.jwt.refresh_token_secret as Secret,
-    expiresIn: config.jwt.refresh_token_expires_in as StringValue,
+  // A new account starts at token version 0.
+  const { accessToken, refreshToken } = issueTokens({
+    email: result.email,
+    role: result.role,
+    tokenVersion: 0,
   });
   return { ...result, accessToken, refreshToken };
 };

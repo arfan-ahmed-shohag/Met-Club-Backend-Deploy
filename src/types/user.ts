@@ -8,5 +8,4 @@ export interface IUser {
   division: string;
   district: string;
   thana: string;
-  profileImg?: string;
 }

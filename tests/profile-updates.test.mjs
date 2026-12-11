@@ -18,7 +18,7 @@ const testDirectory = await mkdtemp(path.join(tmpdir(), 'met-club-profile-test-'
 process.chdir(testDirectory);
 const [{ default: app }, { prisma }] = await Promise.all([import('../src/app.ts'), import('../src/lib/prisma.ts')]);
 const users = [
-  { id: 'one', email: 'one@example.com', fullName: 'First User', studentId: 'Met-Club-1', institution: 'Test School', class: 7, guardianPhone: '01712345678', division: 'ঢাকা', district: 'ঢাকা', thana: 'ধানমন্ডি', role: 'student', status: 'active', profileImg: null, password: await bcrypt.hash('abc123', 4) },
+  { id: 'one', email: 'one@example.com', fullName: 'First User', studentId: 'Met-Club-1', institution: 'Test School', class: 7, guardianPhone: '01712345678', division: 'ঢাকা', district: 'ঢাকা', thana: 'ধানমন্ডি', role: 'student', status: 'active', profileImg: null, tokenVersion: 0, password: await bcrypt.hash('abc123', 4) },
   { id: 'admin', email: 'admin@example.com', fullName: 'Site Admin', role: 'admin', status: 'active', profileImg: null, password: await bcrypt.hash('adminPassword', 4) },
   { id: 'two', email: 'two@example.com', fullName: 'Second User', studentId: 'Met-Club-2', institution: 'Other School', class: 0, guardianPhone: '01812345678', division: null, district: null, thana: null, role: 'student', status: 'active', profileImg: null, password: await bcrypt.hash('otherPassword', 4) },
 ];
@@ -167,9 +167,20 @@ test('password rejects incorrect current password, weak, reused and mismatched n
   }
 });
 test('password is hashed, preserves email and profile, and only the new password can log in', async () => {
-  const result = await request('/auth/change-password', { currentPassword: 'abc123', newPassword: 'newPassword123', confirmPassword: 'newPassword123', email: 'injected@example.com' });
+  const oldToken = `Bearer ${token()}`;
+  const response = await fetch(base + '/auth/change-password', { method: 'PATCH', headers: { Authorization: oldToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: 'abc123', newPassword: 'newPassword123', confirmPassword: 'newPassword123', email: 'injected@example.com' }) });
+  const result = { status: response.status, body: await response.json() };
   assert.equal(result.status, 200);
-  assert.equal(result.body.data, null);
+  assert.equal(users[0].tokenVersion, 1, 'password change bumps the token version');
+  assert.equal(jwt.verify(result.body.data.accessToken, process.env.TOKEN_SECRET).tv, 1);
+  const cookie = response.headers.get('set-cookie').match(/refreshToken=[^;]+/)[0];
+  assert.equal(jwt.verify(cookie.split('=')[1], process.env.REFRESH_TOKEN_SECRET).tv, 1);
+  // Tokens issued before the change no longer work; the new ones do.
+  assert.equal((await fetch(base + '/auth/me', { headers: { Authorization: oldToken } })).status, 401);
+  assert.equal((await fetch(base + '/auth/me', { headers: { Authorization: `Bearer ${result.body.data.accessToken}` } })).status, 200);
+  const oldRefresh = jwt.sign({ email: users[0].email, role: 'student', tv: 0 }, process.env.REFRESH_TOKEN_SECRET, { expiresIn: '5m' });
+  assert.equal((await fetch(base + '/auth/refresh-token', { headers: { Cookie: `refreshToken=${oldRefresh}` } })).status, 401);
+  assert.equal((await fetch(base + '/auth/refresh-token', { headers: { Cookie: cookie } })).status, 200);
   assert.ok(await bcrypt.compare('newPassword123', users[0].password));
   assert.equal(await bcrypt.compare('abc123', users[0].password), false);
   assert.equal(users[0].email, 'one@example.com');

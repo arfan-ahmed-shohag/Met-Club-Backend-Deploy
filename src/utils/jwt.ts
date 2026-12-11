@@ -6,14 +6,15 @@ export const jwtGenerator = ({
   createSecretKey,
   expiresIn,
 }: {
-  userInfo: { email: string; role: string };
+  // tokenVersion goes into the token as "tv" (see utils/authTokens.ts).
+  userInfo: { email: string; role: string; tokenVersion?: number };
   createSecretKey: Secret;
   expiresIn: StringValue;
 }) => {
   const token = jwt.sign(
-    { email: userInfo.email, role: userInfo.role },
+    { email: userInfo.email, role: userInfo.role, tv: userInfo.tokenVersion ?? 0 },
     createSecretKey,
-    { expiresIn },
+    { algorithm: "HS256", expiresIn },
   );
   return token;
 };
@@ -25,6 +26,9 @@ export const jwtVerifier = ({
   token: string;
   secretKey: Secret;
 }) => {
-  const decoded = jwt.verify(token, secretKey) as JwtPayload;
+  // Only accept the algorithm we sign with.
+  const decoded = jwt.verify(token, secretKey, {
+    algorithms: ["HS256"],
+  }) as JwtPayload;
   return decoded;
 };

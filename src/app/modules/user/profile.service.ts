@@ -9,6 +9,7 @@ import {
   toPublicUser,
 } from "../../../utils/publicUserSelect";
 import AppError from "../../errors/appErrors";
+import { issueTokens } from "../../../utils/authTokens";
 import RequestValidationError from "../../errors/requestValidationError";
 import {
   parsePasswordChange,
@@ -133,11 +134,21 @@ export async function updateProfilePhoto(
   return result;
 }
 
+/**
+ * Changes the password and bumps the account's token version, which signs out
+ * every other session. Returns new tokens for the session that made the change.
+ */
 export async function updatePassword(email: string, input: unknown) {
   const values = parsePasswordChange(input);
   const user = await prisma.user.findUnique({
     where: { email, status: "active" },
-    select: { id: true, password: true },
+    select: {
+      id: true,
+      email: true,
+      role: true,
+      password: true,
+      tokenVersion: true,
+    },
   });
   if (!user) throw new AppError(401, "Unauthorized");
   if (!(await bcrypt.compare(values.currentPassword, user.password)))
@@ -152,14 +163,24 @@ export async function updatePassword(email: string, input: unknown) {
     values.newPassword,
     Number(config.salt_rounds),
   );
+  const tokenVersion = user.tokenVersion ?? 0;
   const result = await prisma.user.updateMany({
-    where: { id: user.id, status: "active", password: user.password },
-    data: { password },
+    where: {
+      id: user.id,
+      status: "active",
+      password: user.password,
+      tokenVersion,
+    },
+    data: { password, tokenVersion: tokenVersion + 1 },
   });
   if (!result.count)
     throw new RequestValidationError(
       { currentPassword: "পাসওয়ার্ড পরিবর্তিত হয়েছে। আবার চেষ্টা করুন" },
       409,
     );
-  return null;
+  return issueTokens({
+    email: user.email,
+    role: user.role,
+    tokenVersion: tokenVersion + 1,
+  });
 }
