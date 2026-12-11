@@ -1,0 +1,109 @@
+# Production deploy (Docker)
+
+The VPS runs the API and PostgreSQL as containers. It holds no code: only
+`~/Met_Club/deploy/backend/compose.yml` (CI copies it there on every deploy),
+its `.env`, and two Docker volumes.
+
+| What | Where |
+| --- | --- |
+| API image | `ghcr.io/arfan-ahmed-shohag/met-club-backend:sha-<commit>` and `:latest` |
+| Database files | volume `met-club-pgdata` |
+| Uploaded files | volume `met-club-uploads` (mounted at `/app/uploads`) |
+| Secrets | `~/Met_Club/deploy/backend/.env` (template: `deploy/.env.example`) |
+| Deployed tags | `~/Met_Club/deploy/backend/deployed-images.log` |
+
+PostgreSQL is only on the internal `met-club_db` network, shared with the API
+container and nothing else. It has no published port, so it can't be reached
+from outside the server, or from the server itself, except through
+`docker compose exec db`. The API is published on `127.0.0.1:5000` for nginx.
+
+## How a deploy works
+
+A merge into `main` runs `.github/workflows/deploy.yml`:
+
+1. tests, type check and build;
+2. builds the image and smoke-tests it with this compose file and an empty
+   database (pull requests stop here);
+3. pushes the image to GHCR;
+4. copies `compose.yml` to the server, pulls the image and runs
+   `docker compose up -d --wait backend`. Compose replaces the old container.
+   The new one applies pending Prisma migrations, then starts the API. If it
+   doesn't turn healthy, the job puts the previous image back and fails.
+
+The volumes are `external`: compose never creates or deletes them. A new
+container, `docker compose down` and even `docker compose down -v` leave
+the data alone.
+
+## Never
+
+- `docker volume rm met-club-pgdata` / `met-club-uploads`
+- `docker system prune --volumes` or `docker volume prune`
+
+## One-time setup (moving from PM2)
+
+All commands run as `sys-admin` on the server unless marked **sudo**.
+
+1. **sudo**: let `sys-admin` use Docker (this is root-equivalent access),
+   then log out and back in:
+   `sudo usermod -aG docker sys-admin`
+2. Merge the PR. The image is pushed; the deploy job then fails with
+   "`.env` is missing". That is expected. It already copied `compose.yml`.
+3. Create the `.env`. Keep `TOKEN_SECRET`, `REFRESH_TOKEN_SECRET` and
+   `SALT_ROUNDS` from the old `~/Met_Club/backend/.env`, so signed-in users
+   stay signed in:
+   ```sh
+   cd ~/Met_Club/deploy/backend
+   install -m 600 /dev/null .env   # then fill it in from deploy/.env.example
+   ```
+4. Create the volumes and copy the uploaded files (the image's `node` user
+   is uid 1000):
+   ```sh
+   docker volume create met-club-pgdata
+   docker volume create met-club-uploads
+   docker run --rm -v ~/Met_Club/backend/uploads:/from:ro -v met-club-uploads:/to \
+     alpine sh -c 'cp -a /from/. /to/ && chown -R 1000:1000 /to'
+   ```
+5. Start the database: `docker compose up -d --wait db`
+6. Downtime starts. Stop the old API so nothing writes, then dump the old
+   database and restore it into the container:
+   ```sh
+   pm2 stop met-club-server:5000
+   mkdir -p ~/Met_Club/backups
+   OLD_URL=$(grep '^DATABASE_URL=' ~/Met_Club/backend/.env | cut -d= -f2- | tr -d '"')
+   pg_dump --format=custom --no-owner --no-acl "$OLD_URL" > ~/Met_Club/backups/pre-docker.dump
+   docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl' \
+     < ~/Met_Club/backups/pre-docker.dump
+   ```
+7. In GitHub Actions, re-run the failed deploy job. It starts the API
+   container on `127.0.0.1:5000`, where nginx already points. Downtime ends.
+8. **sudo**: in `/etc/nginx/sites-available/met_club_backend`, change
+   `proxy_pass http://localhost:5000;` to `proxy_pass http://127.0.0.1:5000;`
+   (the container listens on IPv4 only), then
+   `sudo nginx -t && sudo systemctl reload nginx`.
+9. After a week without problems: `pm2 delete met-club-server:5000 && pm2 save`,
+   then remove `~/Met_Club/backend`. Stop the host PostgreSQL only if no other
+   site uses it.
+
+## Backups
+
+Run from cron (`crontab -e`), and copy `~/Met_Club/backups` off the server:
+
+```cron
+0 3 * * * cd ~/Met_Club/deploy/backend && docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > ~/Met_Club/backups/db-$(date +\%F).dump && find ~/Met_Club/backups -name 'db-*.dump' -mtime +14 -delete
+30 3 * * 0 docker run --rm -v met-club-uploads:/from:ro -v ~/Met_Club/backups:/to alpine tar czf /to/uploads-$(date +\%F).tgz -C /from .
+```
+
+Restore a dump: `docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' < file.dump`
+
+## Rollback
+
+Pick a tag from `deployed-images.log`:
+
+```sh
+cd ~/Met_Club/deploy/backend
+IMAGE_TAG=sha-<commit> docker compose up -d --wait backend
+```
+
+If GHCR asks for a login, make the package public on GitHub. The repository
+is already public and the image holds no secrets. The other option is
+`docker login ghcr.io` with a token that has `read:packages`.
