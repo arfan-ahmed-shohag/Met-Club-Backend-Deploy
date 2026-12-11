@@ -83,7 +83,7 @@ const updateGalleryImage = catchAsync(
       );
     }
     const result = await GalleryService.updateGalleryImage(
-      req.params.id || "",
+      typeof req.params.id === "string" ? req.params.id : "",
       {
         ...(req.file
           ? { imageUrl: `/uploads/gallery/${req.file.filename}` }
@@ -106,7 +106,9 @@ const updateGalleryImage = catchAsync(
 );
 
 const deleteGalleryImage = catchAsync(async (req: Request, res: Response) => {
-  const deleted = await GalleryService.deleteGalleryImage(req.params.id || "");
+  const deleted = await GalleryService.deleteGalleryImage(
+    typeof req.params.id === "string" ? req.params.id : "",
+  );
   if (!deleted) throw new AppError(404, "Gallery image not found");
   await removeImageFile(deleted.imageUrl);
   sendResponse(res, {
