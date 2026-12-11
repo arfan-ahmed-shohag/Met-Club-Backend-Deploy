@@ -90,10 +90,16 @@ jobs:
           curl -fsS http://127.0.0.1:5000/api/v1/game/leaderboard
           curl -fsS http://127.0.0.1:5000/api/v1/stats/community
 
-          if [ -n "$(docker compose port db 5432 2>/dev/null)" ]; then
+          db=$(docker compose ps -q db)
+          if [ -n "$(docker inspect --format '{{range $p, $b := .NetworkSettings.Ports}}{{if $b}}{{$p}} {{end}}{{end}}' "$db")" ]; then
             echo "::error::PostgreSQL has a published port"; exit 1
           fi
           test "$(docker network inspect met-club_db --format '{{.Internal}}')" = true
+          # A container outside the db network (like the site) can't reach it.
+          db_ip=$(docker inspect --format '{{(index .NetworkSettings.Networks "met-club_db").IPAddress}}' "$db")
+          if docker run --rm --network met-club_web postgres:17-alpine pg_isready -h "$db_ip" -t 5; then
+            echo "::error::PostgreSQL is reachable from outside the db network"; exit 1
+          fi
           # The uploads volume is writable by the app user.
           docker compose exec -T backend sh -c 'touch uploads/.write-test && rm uploads/.write-test'
 

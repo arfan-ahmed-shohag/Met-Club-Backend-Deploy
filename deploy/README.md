@@ -13,9 +13,10 @@ its `.env`, and two Docker volumes.
 | Deployed tags | `~/Met_Club/deploy/backend/deployed-images.log` |
 
 PostgreSQL is only on the internal `met-club_db` network, shared with the API
-container and nothing else. It has no published port, so it can't be reached
-from outside the server, or from the server itself, except through
-`docker compose exec db`. The API is published on `127.0.0.1:5000` for nginx.
+container and nothing else, and has no published port: nothing outside the
+server and no other container can reach it. To use it by hand, run
+`docker compose exec db psql -U metclub metclub`. The API is published on
+`127.0.0.1:5000` for nginx.
 
 ## How a deploy works
 
