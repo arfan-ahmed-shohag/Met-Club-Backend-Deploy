@@ -21,6 +21,19 @@ const getCurrentUser = async (email: string) => {
   return toPublicUser(user);
 };
 
+// One message for an unknown email and a wrong password, so the response
+// doesn't reveal which emails have accounts.
+export const INVALID_LOGIN_MESSAGE = "ইমেইল অথবা পাসওয়ার্ড সঠিক নয়!";
+
+// Hash compared against when the email has no account, so both cases take
+// the same bcrypt time. Made once, with the configured cost.
+let dummyHash: Promise<string> | undefined;
+const getDummyHash = () =>
+  (dummyHash ??= bcrypt.hash(
+    "met-club-no-such-account",
+    Number(config.salt_rounds),
+  ));
+
 const loginUser = async (payload: { email: string; password: string }) => {
   const isUserExist = await prisma.user.findFirst({
     where: {
@@ -30,17 +43,13 @@ const loginUser = async (payload: { email: string; password: string }) => {
     select: { email: true, role: true, password: true },
   });
 
-  if (!isUserExist) {
-    throw new AppError(401, "ইমেইল অথবা পাসওয়ার্ড সঠিক নয়!");
-  }
-
   const isPasswordMarched = await bcrypt.compare(
     payload.password,
-    isUserExist.password,
+    isUserExist?.password ?? (await getDummyHash()),
   );
 
-  if (!isPasswordMarched) {
-    throw new AppError(401, "ইমেইল অথবা পাসওয়ারড সঠিক নয়!");
+  if (!isUserExist || !isPasswordMarched) {
+    throw new AppError(401, INVALID_LOGIN_MESSAGE);
   }
 
   const accessToken = jwtGenerator({
