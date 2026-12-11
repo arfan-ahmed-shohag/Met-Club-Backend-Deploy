@@ -142,13 +142,13 @@ const upload = (field, buffer, type, name, data) => {
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV4sAAAAASUVORK5CYII=', 'base64');
 
 test('school member uploads accept only images, under random names in uploads/schools', async () => {
-  const html = await upload('image', Buffer.from('<script>alert(1)</script>'), 'text/html', 'evil.html', { nameBn: 'x' });
+  const html = await upload('image', Buffer.from('<script>alert(1)</script>'), 'text/html', 'evil.html', { schoolId: 1, nameBn: 'x' });
   assert.equal(html.status, 400);
   assert.equal(members.length, 0);
   assert.deepEqual(await readdir(path.join(testDirectory, 'uploads', 'schools')), [], 'rejected file is not kept');
   assert.ok(!(await readdir(path.join(testDirectory, 'uploads'))).some((name) => name.endsWith('.html')));
 
-  const ok = await upload('image', png, 'image/png', '../../evil name.png', { nameBn: 'সদস্য' });
+  const ok = await upload('image', png, 'image/png', '../../evil name.png', { schoolId: 1, nameBn: 'সদস্য', nameEn: 'Member', classBn: '৭', classEn: '7' });
   assert.equal(ok.status, 201);
   const image = members.at(-1).image;
   assert.match(image, /^\/uploads\/schools\/[0-9a-f-]{36}\.png$/);
@@ -236,7 +236,7 @@ test('uploads whose content is not the image type they claim are rejected and re
   const before = members.length;
   const schoolsDir = path.join(testDirectory, 'uploads', 'schools');
   const filesBefore = await readdir(schoolsDir);
-  const disguised = await upload('image', Buffer.from('<html><script>alert(1)</script></html>'), 'image/png', 'photo.png', { nameBn: 'x' });
+  const disguised = await upload('image', Buffer.from('<html><script>alert(1)</script></html>'), 'image/png', 'photo.png', { schoolId: 1, nameBn: 'x' });
   assert.equal(disguised.status, 400);
   assert.equal(members.length, before);
   assert.deepEqual(await readdir(schoolsDir), filesBefore, 'the disguised file is removed');
@@ -263,5 +263,23 @@ test('publication uploads must really be a PDF and a featured image', async () =
     assert.equal((await send(Buffer.from('%PDF-1.7\n%%EOF'))).status, 201);
   } finally {
     prisma.pdfResource.create = original;
+  }
+});
+
+test('school writes keep only known fields', async () => {
+  const original = prisma.school.create;
+  let saved;
+  prisma.school.create = async ({ data }) => { saved = data; return { id: 9, ...data, members: [] }; };
+  try {
+    const body = { locationKey: 'dhaka', nameBn: 'স্কুল', nameEn: 'School', addressBn: 'ঠিকানা', addressEn: 'Address', descBn: 'বর্ণনা', descEn: 'About', id: 999, createdAt: '2000-01-01', members: [{ nameBn: 'ক', nameEn: 'A', classBn: '৭', classEn: '7', image: 'https://ui-avatars.com/api/?name=A', schoolId: 5, id: 3 }] };
+    const response = await fetch(`${base}/schools`, { method: 'POST', headers: { Authorization: `Bearer ${token('admin@example.com', 'admin')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(response.status, 201);
+    assert.ok(!('id' in saved) && !('createdAt' in saved));
+    assert.deepEqual(saved.members.create, [{ nameBn: 'ক', nameEn: 'A', classBn: '৭', classEn: '7', image: 'https://ui-avatars.com/api/?name=A' }]);
+
+    const badImage = await fetch(`${base}/schools`, { method: 'POST', headers: { Authorization: `Bearer ${token('admin@example.com', 'admin')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, members: [{ nameBn: 'ক', image: 'javascript:alert(1)' }] }) });
+    assert.equal(badImage.status, 400);
+  } finally {
+    prisma.school.create = original;
   }
 });
