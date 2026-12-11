@@ -11,6 +11,7 @@ its `.env`, and two Docker volumes.
 | Uploaded files | volume `met-club-uploads` (mounted at `/app/uploads`) |
 | Secrets | `~/Met_Club/deploy/backend/.env` (template: `deploy/.env.example`) |
 | Deployed tags | `~/Met_Club/deploy/backend/deployed-images.log` |
+| Backups | `~/Met_Club/backups` (`deploy/backup.sh`, run by cron) |
 
 PostgreSQL is only on the internal `met-club_db` network, shared with the API
 container and nothing else, and has no published port: nothing outside the
@@ -87,14 +88,38 @@ All commands run as `sys-admin` on the server unless marked **sudo**.
 
 ## Backups
 
-Run from cron (`crontab -e`), and copy `~/Met_Club/backups` off the server:
+`deploy/backup.sh` (CI copies it to `~/Met_Club/deploy/backup.sh` on every
+deploy) writes to `~/Met_Club/backups`, a folder only `sys-admin` can read:
+
+- `backup.sh db`: PostgreSQL dump `db-<date>.dump`, kept 14 days;
+- `backup.sh uploads`: the uploads volume as `uploads-<date>.tgz`, kept 5 weeks.
+
+A failed run leaves no partial file. Every run adds a line to
+`~/Met_Club/backups/backup.log` (`db ok 40K`, `uploads FAILED`, ...).
+`sys-admin`'s crontab runs it (the server clock is UTC; 21:00 UTC is 03:00 in
+Bangladesh):
 
 ```cron
-0 3 * * * cd ~/Met_Club/deploy/backend && docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > ~/Met_Club/backups/db-$(date +\%F).dump && find ~/Met_Club/backups -name 'db-*.dump' -mtime +14 -delete
-30 3 * * 0 docker run --rm -v met-club-uploads:/from:ro -v ~/Met_Club/backups:/to alpine tar czf /to/uploads-$(date +\%F).tgz -C /from .
+0 21 * * * $HOME/Met_Club/deploy/backup.sh db >> $HOME/Met_Club/backups/backup.log 2>&1
+30 21 * * 5 $HOME/Met_Club/deploy/backup.sh uploads >> $HOME/Met_Club/backups/backup.log 2>&1
 ```
 
-Restore a dump: `docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' < file.dump`
+The backups sit on the same disk as the data, so copy them off the server now
+and then, e.g. from a PC: `scp -r sys-admin@<server>:Met_Club/backups .`
+
+Restore the database (replaces what is there):
+
+```sh
+cd ~/Met_Club/deploy/backend
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' < ~/Met_Club/backups/db-<date>.dump
+```
+
+Restore the uploads:
+
+```sh
+docker run --rm -v met-club-uploads:/to -v ~/Met_Club/backups:/from:ro alpine:3 \
+  sh -c 'tar xzf /from/uploads-<date>.tgz -C /to && chown -R 1000:1000 /to'
+```
 
 ## Rollback
 
