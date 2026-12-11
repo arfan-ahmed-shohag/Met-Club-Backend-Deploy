@@ -10,10 +10,10 @@ import { securityHeaders } from "./app/middlewares/securityHeaders";
 
 const app = express();
 
-// Production runs behind nginx on the same machine. Trust X-Forwarded-For only
-// from a loopback proxy so req.ip is the visitor's IP and can't be spoofed
-// (used by the in-memory visit rate limit).
-app.set("trust proxy", "loopback");
+// Production runs behind nginx. Trust X-Forwarded-For only from that proxy
+// (loopback by default, see config.trust_proxy) so req.ip is the visitor's IP
+// and can't be spoofed (used by the in-memory rate limits).
+app.set("trust proxy", config.trust_proxy);
 app.disable("x-powered-by");
 app.use(securityHeaders);
 

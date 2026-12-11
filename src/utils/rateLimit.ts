@@ -17,7 +17,7 @@ const isLoopback = (ip: string) =>
 
 /**
  * The visitor's IP, or null when it isn't known. Behind nginx `req.ip` comes
- * from X-Forwarded-For (`trust proxy` is loopback); without that header every
+ * from X-Forwarded-For (see `config.trust_proxy`); without that header every
  * request looks like loopback, and one shared bucket would lock out everyone,
  * so loopback is not limited by IP.
  */

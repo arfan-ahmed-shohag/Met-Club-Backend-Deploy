@@ -1,0 +1,63 @@
+# Production stack on the VPS: PostgreSQL and the API. The server keeps only
+# this file and its .env (in ~/Met_Club/deploy/backend); the code comes in the
+# image. CI copies this file there on every deploy.
+#
+# Data lives in two external volumes, created once by hand (deploy/README.md):
+# compose never creates or deletes them, so `docker compose down -v`, a new
+# image or a removed container cannot lose the database or the uploads.
+name: met-club
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Only on the internal network: no published port, so nothing outside
+    # this stack can reach it; the backend is the only other member.
+    networks: [db]
+    shm_size: 128mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  backend:
+    image: ghcr.io/arfan-ahmed-shohag/met-club-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+      # nginx on the host reaches the container through the bridge gateway.
+      TRUST_PROXY: loopback,uniquelocal
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    depends_on:
+      db:
+        condition: service_healthy
+    # Bound to loopback: only the host's nginx can reach it.
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - uploads:/app/uploads
+    networks: [db, web]
+
+networks:
+  # internal: no route in or out of the host, only between its members.
+  db:
+    internal: true
+  web: {}
+
+volumes:
+  pgdata:
+    external: true
+    name: met-club-pgdata
+  uploads:
+    external: true
+    name: met-club-uploads

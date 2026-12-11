@@ -6,6 +6,10 @@ dotenv.config({ path: path.join(process.cwd(), ".env") });
 export const config = {
   node_env: process.env.NODE_ENV || "development",
   port: process.env.PORT || 5000,
+  // Express "trust proxy": which proxies may set X-Forwarded-For. nginx on the
+  // same machine is loopback; in Docker it reaches the API through the bridge
+  // gateway, so the container sets TRUST_PROXY=loopback,uniquelocal.
+  trust_proxy: process.env.TRUST_PROXY || "loopback",
   salt_rounds: process.env.SALT_ROUNDS,
   // First admin, created on startup only if missing (see utils/seedAdmin.ts).
   admin: {
