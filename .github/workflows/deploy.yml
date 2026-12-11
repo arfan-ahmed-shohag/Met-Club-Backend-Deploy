@@ -104,8 +104,10 @@ jobs:
 
       - name: Push image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker tag "$IMAGE:ci" "$IMAGE:sha-${GITHUB_SHA::12}"
           docker tag "$IMAGE:ci" "$IMAGE:latest"
           docker push "$IMAGE:sha-${GITHUB_SHA::12}"
@@ -173,5 +175,7 @@ jobs:
             fi
             echo "$(date -u +%FT%TZ) $IMAGE_TAG" >> deployed-images.log
 
-            # Keep a week of old images for manual rollbacks.
-            docker image prune -af --filter "until=168h" >/dev/null
+            # Remove this repo's unused images older than a week (kept for
+            # manual rollbacks). The label filter leaves other images alone.
+            docker image prune -af --filter "until=168h" \
+              --filter "label=org.opencontainers.image.source=https://github.com/arfan-ahmed-shohag/Met-Club-Backend-Deploy" >/dev/null
