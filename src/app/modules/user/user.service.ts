@@ -60,7 +60,6 @@ const createUser = async (payload: IUser) => {
           division: payload.division,
           district: payload.district,
           thana: payload.thana,
-          profileImg: payload.profileImg,
         },
       },
     },
