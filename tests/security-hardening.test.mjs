@@ -199,3 +199,10 @@ test('API responses carry baseline security headers and no Express banner', asyn
   assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
   assert.match(response.headers.get('strict-transport-security'), /max-age=\d+/);
 });
+
+test('CORS allows the Vite dev origin only in local development', async () => {
+  const preflight = (originHeader) => fetch(`${base}/auth/refresh-token`, { method: 'OPTIONS', headers: { Origin: originHeader, 'Access-Control-Request-Method': 'GET' } });
+  assert.equal((await preflight('http://localhost:5173')).headers.get('access-control-allow-origin'), null);
+  assert.equal((await preflight('https://evil.example')).headers.get('access-control-allow-origin'), null);
+  assert.equal((await preflight('https://meteorologyclub.com')).headers.get('access-control-allow-origin'), 'https://meteorologyclub.com');
+});

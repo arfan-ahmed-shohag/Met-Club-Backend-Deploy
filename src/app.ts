@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import { globalErrorHandler } from "./app/errors/globalErrorHandler";
 import notFound from "./app/middlewares/notFound";
 import path from "path";
+import { config } from "./config";
 import { securityHeaders } from "./app/middlewares/securityHeaders";
 
 const app = express();
@@ -19,7 +20,8 @@ app.use(securityHeaders);
 app.use(
   cors({
     origin: [
-      "http://localhost:5173",
+      // The Vite dev server, allowed only when running locally.
+      ...(config.node_env === "development" ? ["http://localhost:5173"] : []),
       "https://meteorologyclub.com",
       "https://www.meteorologyclub.com",
       // Unity WebGL game; it calls the API with the shared refresh-token cookie.
