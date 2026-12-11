@@ -1,74 +1,66 @@
 import { NextFunction, Request, Response } from "express";
 import { Prisma } from "../../../generated/prisma/client";
-// 👇 Import Fix: পুরো লাইব্রেরি ইম্পোর্ট করে destructure করুন
 import jwt from "jsonwebtoken";
-const { JsonWebTokenError, TokenExpiredError } = jwt; 
+import RequestValidationError from "./requestValidationError";
+const { JsonWebTokenError, TokenExpiredError } = jwt;
 
-class CustomError extends Error {
-  statusCode: number;
-  constructor(message: string, statusCode: number) {
-    super(message);
-    this.statusCode = statusCode;
-    this.name = this.constructor.name;
-  }
-}
-
-// আপনার AppError ক্লাসটি যদি আলাদা ফাইলে থাকে, তবে সেটি ইম্পোর্ট করে নিন।
-// অথবা এখানে ইন্টারফেস ব্যবহার করতে পারেন।
 interface IAppError extends Error {
-    statusCode?: number;
+  statusCode?: number;
 }
 
+const GENERIC_MESSAGE = "Something went wrong!";
+
+// Turns any error into the JSON error response. Messages from our own
+// AppErrors and other 4xx errors (e.g. malformed JSON) reach the client;
+// database and unexpected errors get a fixed message so query details,
+// stack traces and internal text never leave the server. 5xx errors are
+// logged here instead.
 export const globalErrorHandler = (
-  error: IAppError, // এখানে টাইপটি জেনেরিক বা কাস্টম ইন্টারফেস দিন
+  error: IAppError,
   req: Request,
   res: Response,
-  next: NextFunction,
+  _next: NextFunction,
 ) => {
   let statusCode = 500;
-  let message = "Something went wrong!";
-  let errorMessage = error.message;
+  let message = GENERIC_MESSAGE;
 
-  // ১. Prisma Error
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     if (error.code === "P2002") {
       statusCode = 409;
-      message = "Duplicate Entry";
-      // ... (আপনার ফিল্ড এক্সট্রাকশন লজিক)
-      errorMessage = `Duplicate entry found.`;
+      message = "Duplicate entry found.";
     } else if (error.code === "P2025") {
       statusCode = 404;
       message = "Record not found";
     }
-  } 
-  // ২. Prisma Validation Error
-  else if (error instanceof Prisma.PrismaClientValidationError) {
+  } else if (error instanceof Prisma.PrismaClientValidationError) {
+    // Bad input that reached a query, e.g. a non-numeric id.
     statusCode = 400;
     message = "Validation Error";
-  } 
-  // ৩. JWT Errors (Import fix এর পর এটি কাজ করবে)
-  else if (error instanceof TokenExpiredError) {
+  } else if (error instanceof TokenExpiredError) {
     statusCode = 401;
-    message = "Unauthorized";
-    errorMessage = "Access token expired. Please log in again.";
-  } 
-  else if (error instanceof JsonWebTokenError) {
+    message = "Access token expired. Please log in again.";
+  } else if (error instanceof JsonWebTokenError) {
     statusCode = 401;
-    message = "Unauthorized";
-    errorMessage = "Invalid token provided.";
-  } 
-  // ৪. Custom AppError handling
-  else if (error.statusCode) {
+    message = "Invalid token provided.";
+  } else if (
+    typeof error.statusCode === "number" &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500
+  ) {
     statusCode = error.statusCode;
     message = error.message;
-    errorMessage = error.message;
   }
+
+  if (statusCode >= 500)
+    console.error(`${req.method} ${req.originalUrl} failed:`, error);
 
   res.status(statusCode).json({
     success: false,
     statusCode,
     message,
-    errorMessage,
-    // error, // প্রোডাকশনে এটি অফ রাখাই ভালো
+    errorMessage: message,
+    ...(error instanceof RequestValidationError
+      ? { errors: error.errors }
+      : {}),
   });
 };

@@ -1,0 +1,74 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+jobs:
+  ci:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Build Application
+        run: npm run build
+
+  cd:
+    name: Deploy to Server
+    needs: ci
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+
+            export NVM_DIR="$HOME/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+            nvm use 24
+
+            # Navigate to app directory
+            cd ~/Met_Club/backend
+
+            # Deploy main, the production branch. -B points the local main at
+            # origin/main, so a server still on the old dev branch switches over.
+            # If that would overwrite local edits, checkout fails and set -e stops
+            # the deploy before anything restarts.
+            git fetch origin main
+            git checkout -B main origin/main
+            git branch --set-upstream-to=origin/main main
+
+            # Install dependencies
+            npm ci --production=false
+
+            # Generate Prisma Client & Apply Database Migrations
+            npx prisma generate
+            npx prisma migrate deploy
+
+            # Build TypeScript output
+            npm run build
+
+            # Restart server with PM2
+            pm2 restart met-club-server:5000 || pm2 start api/server.js --name "met-club-server:5000"

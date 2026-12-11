@@ -7,60 +7,169 @@ datasource db {
   provider = "postgresql"
 }
 
+// Login account only. Profile data lives in Student or Admin, linked by userId.
 model User {
   id String @id @default(uuid())
 
-  fullName  String
-  studentId String @unique
+  email    String @unique
+  password String
 
-  email String @unique
+  role   Role   @default(student)
+  status Status @default(active)
+
+  // Copied into every JWT as "tv". Bumping it (password change) makes every
+  // access and refresh token issued before invalid.
+  tokenVersion Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  student   Student?
+  admin     Admin?
+  blogPosts BlogPost[]
+}
+
+model Student {
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  studentId String @unique
+  fullName  String
 
   institution String
   class       Int
 
   guardianPhone String
 
+  division String?
   district String?
-
-  password String
+  thana    String?
 
   profileImg String?
 
-  role Role @default(student)
-
-  status Status @default(active)
+  gameScore GameScore?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-model IsChapterComplete {
-  userId     String
-  chapterId  Int
-  quizLevel  QuizLevel?
-  isComplete Boolean    @default(false)
+model Admin {
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@id([userId, chapterId])
+  fullName   String
+  profileImg String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
-model LearningContent {
-  id           Int      @id @default(autoincrement())
-  chapterId    Int
-  subchapterId Int      @unique
-  sections     Json
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+// Game leaderboard (game.meteorologyclub.com). One row per student: only the
+// first finished game is recorded. Ranked by score desc, time asc, createdAt asc.
+model GameScore {
+  id        String  @id @default(uuid())
+  // References Student.id (not the "Met-Club-N" Student.studentId).
+  studentId String  @unique
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  score Int
+  // Seconds taken to finish the game.
+  time  Float
+
+  createdAt DateTime @default(now())
+
+  @@index([score(sort: Desc), time, createdAt])
 }
 
-model Tutorial {
-  id             Int      @id @default(autoincrement())
-  tutorialNumber Int      @unique
+// Site-wide counters keyed by name. "visits" is the Home "total visitors":
+// the frontend counts each browser at most once per 30 days. No IPs are stored.
+model SiteCounter {
+  key       String   @id
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+// Visitors counted per day (Bangladesh time), for the admin dashboard trend
+// chart. Incremented together with the SiteCounter "visits" total.
+model SiteVisitDay {
+  day   DateTime @id @db.Date
+  count Int      @default(0)
+}
+
+model GalleryImage {
+  id        String   @id @default(uuid())
+  imageUrl  String
+  alt       String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+model HomeVideo {
+  id             String   @id @default(uuid())
   name           String
+  nameEn         String   @default("")
   title          String
-  thumbnailImage String
+  titleEn        String   @default("")
   videoLink      String
+  videoLinkEn    String   @default("")
+  thumbnailImage String
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+model Story {
+  id             String   @id @default(uuid())
+  quoteBn        String
+  quoteEn        String
+  authorNameBn   String
+  authorNameEn   String
+  authorDetailBn String
+  authorDetailEn String
+  imageUrl       String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+model PdfResource {
+  id               String              @id @default(uuid())
+  category         PdfResourceCategory
+  titleBn          String
+  titleEn          String
+  descriptionBn    String
+  descriptionEn    String
+  pdfUrl           String
+  pdfUrlEn         String?
+  featuredImageUrl String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([category, createdAt])
+}
+
+model BlogPost {
+  id            String     @id @default(uuid())
+  title         String
+  titleEn       String     @default("")
+  content       String
+  contentEn     String     @default("")
+  featuredImage String?
+  status        BlogStatus @default(pending)
+  authorId      String
+  author        User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  publishedAt   DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([status, createdAt])
+  @@index([authorId])
 }
 
 enum Role {
@@ -73,8 +182,41 @@ enum Status {
   blocked
 }
 
-enum QuizLevel {
-  easy
-  medium
-  hard
+enum BlogStatus {
+  pending
+  published
+}
+
+enum PdfResourceCategory {
+  comics
+  flyer
+  pressRelease
+}
+
+model School {
+  id          Int          @id @default(autoincrement())
+  locationKey String
+  nameBn      String
+  nameEn      String
+  videoLink   String?
+  addressBn   String
+  addressEn   String
+  descBn      String
+  descEn      String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  members     ClubMember[]
+}
+
+model ClubMember {
+  id        Int      @id @default(autoincrement())
+  schoolId  Int
+  school    School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  nameBn    String
+  nameEn    String
+  classBn   String
+  classEn   String
+  image     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
