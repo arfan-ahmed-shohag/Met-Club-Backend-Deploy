@@ -206,3 +206,28 @@ test('CORS allows the Vite dev origin only in local development', async () => {
   assert.equal((await preflight('https://evil.example')).headers.get('access-control-allow-origin'), null);
   assert.equal((await preflight('https://meteorologyclub.com')).headers.get('access-control-allow-origin'), 'https://meteorologyclub.com');
 });
+
+test('database and unexpected errors never leak internal details', async () => {
+  const badId = await fetch(`${base}/schools/not-a-number`);
+  assert.equal(badId.status, 400);
+  const badIdText = await badId.text();
+  assert.doesNotMatch(badIdText, /prisma|invocation|findUnique/i);
+  assert.equal(JSON.parse(badIdText).errorMessage, 'Validation Error');
+
+  const original = prisma.gameScore.findMany;
+  const originalError = console.error;
+  const logged = [];
+  prisma.gameScore.findMany = async () => { throw new Error('connect ECONNREFUSED db.internal:5432 password=secret'); };
+  console.error = (...args) => logged.push(args);
+  try {
+    const crashed = await fetch(`${base}/game/leaderboard`);
+    assert.equal(crashed.status, 500);
+    const text = await crashed.text();
+    assert.doesNotMatch(text, /ECONNREFUSED|secret|db\.internal/);
+    assert.equal(JSON.parse(text).errorMessage, 'Something went wrong!');
+    assert.equal(logged.length, 1, 'the real error is logged on the server');
+  } finally {
+    prisma.gameScore.findMany = original;
+    console.error = originalError;
+  }
+});
