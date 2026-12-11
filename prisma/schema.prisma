@@ -17,6 +17,10 @@ model User {
   role   Role   @default(student)
   status Status @default(active)
 
+  // Copied into every JWT as "tv". Bumping it (password change) makes every
+  // access and refresh token issued before invalid.
+  tokenVersion Int @default(0)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
