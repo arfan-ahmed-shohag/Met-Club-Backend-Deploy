@@ -7,6 +7,7 @@ import multer from "multer";
 import { Role } from "../../../../generated/prisma/enums";
 import AppError from "../../errors/appErrors";
 import auth from "../../middlewares/auth";
+import { hasImageSignature } from "../../../utils/imageUpload";
 import { PdfResourceController } from "./pdfResource.controller";
 
 const router = express.Router();
@@ -52,19 +53,49 @@ const handlePdfUpload = (req: Request, res: Response, next: NextFunction) =>
     { name: "pdfEn", maxCount: 1 },
     { name: "featuredImage", maxCount: 1 },
   ])(req, res, (error) => {
-    if (!error) return next();
     const uploadedFiles = req.files;
-    if (uploadedFiles && !Array.isArray(uploadedFiles)) {
-      Object.values(uploadedFiles)
-        .flat()
-        .forEach((file) => {
+    const written =
+      uploadedFiles && !Array.isArray(uploadedFiles)
+        ? Object.values(uploadedFiles).flat()
+        : [];
+    const removeAll = () =>
+      written.forEach((file) => {
+        try {
+          fs.rmSync(file.path);
+        } catch {
+          /* ignore partial upload cleanup errors */
+        }
+      });
+    if (!error) {
+      // The MIME type comes from the client; check the bytes too.
+      const bad = written.find((file) => {
+        try {
+          const head = Buffer.alloc(12);
+          const fd = fs.openSync(file.path, "r");
           try {
-            fs.rmSync(file.path);
-          } catch {
-            /* ignore partial upload cleanup errors */
+            fs.readSync(fd, head, 0, head.length, 0);
+          } finally {
+            fs.closeSync(fd);
           }
-        });
+          return file.fieldname === "featuredImage"
+            ? !hasImageSignature(head, file.mimetype)
+            : head.toString("ascii", 0, 5) !== "%PDF-";
+        } catch {
+          return true;
+        }
+      });
+      if (!bad) return next();
+      removeAll();
+      return next(
+        new AppError(
+          400,
+          bad.fieldname === "featuredImage"
+            ? "Use a PNG, JPEG, or WEBP featured image"
+            : "Only PDF files are supported",
+        ),
+      );
     }
+    removeAll();
     if (error instanceof AppError) return next(error);
     const code = (error as { code?: string }).code;
     if (code === "LIMIT_FILE_SIZE")
