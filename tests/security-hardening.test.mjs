@@ -241,3 +241,27 @@ test('uploads whose content is not the image type they claim are rejected and re
   assert.equal(members.length, before);
   assert.deepEqual(await readdir(schoolsDir), filesBefore, 'the disguised file is removed');
 });
+
+test('publication uploads must really be a PDF and a featured image', async () => {
+  const send = (pdf) => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries({ category: 'flyer', titleBn: 'শিরোনাম', titleEn: 'Title', descriptionBn: 'বর্ণনা', descriptionEn: 'Description' })) form.append(key, value);
+    form.append('pdf', new Blob([pdf], { type: 'application/pdf' }), 'file.pdf');
+    form.append('featuredImage', new Blob([png], { type: 'image/png' }), 'cover.png');
+    return fetch(`${base}/pdf-resources`, { method: 'POST', headers: { Authorization: `Bearer ${token('admin@example.com', 'admin')}` }, body: form });
+  };
+  const fake = await send(Buffer.from('<html><script>alert(1)</script></html>'));
+  assert.equal(fake.status, 400);
+  assert.equal((await fake.json()).errorMessage, 'Only PDF files are supported');
+  const dir = path.join(testDirectory, 'uploads', 'pdf-resources');
+  assert.deepEqual((await readdir(dir)).filter((name) => name !== 'images'), []);
+  assert.deepEqual(await readdir(path.join(dir, 'images')), []);
+
+  const original = prisma.pdfResource.create;
+  prisma.pdfResource.create = async ({ data }) => ({ id: 'p1', ...data });
+  try {
+    assert.equal((await send(Buffer.from('%PDF-1.7\n%%EOF'))).status, 201);
+  } finally {
+    prisma.pdfResource.create = original;
+  }
+});
