@@ -3,22 +3,7 @@ import { SchoolService } from "./school.service";
 import { catchAsync } from "../../../utils/catchAsync";
 import sendResponse from "../../../utils/responser";
 
-// Minimal Multer file type to avoid depending on @types/multer in this environment
-type MulterFile = {
-  fieldname?: string;
-  originalname?: string;
-  encoding?: string;
-  mimetype?: string;
-  destination?: string;
-  filename: string;
-  path?: string;
-  size?: number;
-  buffer?: Buffer;
-};
-
-type MulReq = Request & { files?: MulterFile[]; file?: MulterFile };
-
-const createSchool = catchAsync(async (req: MulReq, res: Response) => {
+const createSchool = catchAsync(async (req: Request, res: Response) => {
   let payload = req.body;
   if (req.body.data) {
     try {
@@ -28,7 +13,7 @@ const createSchool = catchAsync(async (req: MulReq, res: Response) => {
     }
   }
 
-  const files = req.files || [];
+  const files = Array.isArray(req.files) ? req.files : [];
   if (payload.members && Array.isArray(payload.members)) {
     payload.members = payload.members.map((member: any) => {
       const imgIdx =
@@ -70,7 +55,7 @@ const getSchoolById = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
-const updateSchool = catchAsync(async (req: MulReq, res: Response) => {
+const updateSchool = catchAsync(async (req: Request, res: Response) => {
   const id = Number(req.params.id);
 
   let payload = req.body;
@@ -82,7 +67,7 @@ const updateSchool = catchAsync(async (req: MulReq, res: Response) => {
     }
   }
 
-  const files = req.files || [];
+  const files = Array.isArray(req.files) ? req.files : [];
   if (payload.members && Array.isArray(payload.members)) {
     payload.members = payload.members.map((member: any) => {
       const imgIdx =
@@ -114,7 +99,7 @@ const deleteSchool = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
-const createMember = catchAsync(async (req: MulReq, res: Response) => {
+const createMember = catchAsync(async (req: Request, res: Response) => {
   let payload = req.body;
   if (req.body.data) {
     try {
@@ -134,7 +119,7 @@ const createMember = catchAsync(async (req: MulReq, res: Response) => {
   });
 });
 
-const updateMember = catchAsync(async (req: MulReq, res: Response) => {
+const updateMember = catchAsync(async (req: Request, res: Response) => {
   const id = Number(req.params.id);
   let payload = req.body;
   if (req.body.data) {
