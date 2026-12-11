@@ -164,7 +164,13 @@ test("current-user requests reject missing, invalid, expired and blocked session
     }
     const refresh = await request("/auth/refresh-token");
     assert.equal(refresh.response.status, 401);
-    const logout = await request("/auth/logout");
+    const logout = await request("/auth/logout", { method: "POST" });
     assert.equal(logout.response.status, 200);
     assert.match(logout.response.headers.get("set-cookie"), /refreshToken=;/);
+});
+
+test("logout only accepts POST, so a link or image on another site can't sign a visitor out", async () => {
+    const response = await fetch(base + "/auth/logout");
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("set-cookie"), null);
 });

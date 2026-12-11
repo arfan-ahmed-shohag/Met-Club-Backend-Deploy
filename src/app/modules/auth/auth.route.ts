@@ -27,7 +27,9 @@ router.post(
   AuthController.login,
 );
 router.get("/me", auth(), AuthController.me);
-router.get("/logout", AuthController.logout);
+// POST only: with the SameSite=Lax refresh cookie, another site can't sign a
+// visitor out with a link or an image, as it could with GET.
+router.post("/logout", AuthController.logout);
 router.get(
   "/refresh-token",
   AuthController.generateAccessTokenUsingRefreshToken,
