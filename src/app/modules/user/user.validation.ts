@@ -19,6 +19,10 @@ function bodyRecord(input: unknown): Record<string, unknown> {
   return input as Record<string, unknown>;
 }
 
+// A profile photo is never taken from registration: an outside image URL
+// would let any student track who views their blog posts. Photos are
+// uploaded afterwards with PATCH /user/me/photo. Unknown fields, including
+// profileImg, are ignored.
 export function parseRegistration(input: unknown): IUser {
   const body = bodyRecord(input);
   const errors: Record<string, string> = {};
@@ -61,19 +65,6 @@ export function parseRegistration(input: unknown): IUser {
     errors.confirmPassword = "পাসওয়ার্ড আবার লিখুন";
   else if (body.confirmPassword !== body.password)
     errors.confirmPassword = "পাসওয়ার্ড দুটি মিলছে না";
-  let profileImg: string | undefined;
-  if (body.profileImg !== undefined && body.profileImg !== "") {
-    try {
-      if (typeof body.profileImg !== "string" || body.profileImg.length > 2048)
-        throw new Error();
-      const url = new URL(body.profileImg);
-      if (url.protocol !== "https:" && url.protocol !== "http:")
-        throw new Error();
-      profileImg = url.href;
-    } catch {
-      errors.profileImg = "সঠিক প্রোফাইল ছবির URL দিন";
-    }
-  }
   if (Object.keys(errors).length) throw new RequestValidationError(errors);
   return {
     fullName: normalizeName(body.fullName),
@@ -85,7 +76,6 @@ export function parseRegistration(input: unknown): IUser {
     division,
     district,
     thana,
-    ...(profileImg ? { profileImg } : {}),
   };
 }
 
