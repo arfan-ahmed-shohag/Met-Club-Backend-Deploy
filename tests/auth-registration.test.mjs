@@ -174,3 +174,26 @@ test("logout only accepts POST, so a link or image on another site can't sign a 
     assert.equal(response.status, 404);
     assert.equal(response.headers.get("set-cookie"), null);
 });
+
+test("one school IP can create 200 accounts an hour; failed submissions don't count", async () => {
+    const fromSchool = (body) => request("/user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": "192.0.2.77" },
+        body: JSON.stringify(body),
+    });
+    for (let i = 0; i < 200; i++) {
+        // A typo first, then the corrected form, as a real student might.
+        assert.equal((await fromSchool({ ...valid, email: "bad-email" })).response.status, 400);
+        const { response } = await fromSchool({ ...valid, email: `class-${i}@example.com` });
+        assert.equal(response.status, 201, `student ${i + 1}`);
+    }
+    const { response, body } = await fromSchool({ ...valid, email: "class-extra@example.com" });
+    assert.equal(response.status, 429);
+    assert.equal(body.success, false);
+    const other = await request("/user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": "192.0.2.78" },
+        body: JSON.stringify({ ...valid, email: "other-school@example.com" }),
+    });
+    assert.equal(other.response.status, 201, "other IPs are unaffected");
+});

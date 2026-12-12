@@ -3,8 +3,9 @@ import type { NextFunction, Request, Response } from "express";
 // In-memory, per-IP limit for POST /stats/visit so a script can't inflate the
 // visitor count. IPs live only in this process's memory (never in the DB) and
 // are forgotten after the window or on restart. The limit is generous so many
-// students behind one school/mobile IP are still counted.
-export const VISIT_LIMIT = 60;
+// students behind one school/mobile IP are still counted (each browser sends
+// at most one visit per 30 days, so 300 an hour from one IP is a whole school).
+export const VISIT_LIMIT = 300;
 const WINDOW_MS = 60 * 60 * 1000;
 
 const hits = new Map<string, { count: number; resetAt: number }>();
