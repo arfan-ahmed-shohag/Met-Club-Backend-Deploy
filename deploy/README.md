@@ -121,6 +121,26 @@ docker run --rm -v met-club-uploads:/to -v ~/Met_Club/backups:/from:ro alpine:3 
   sh -c 'tar xzf /from/uploads-<date>.tgz -C /to && chown -R 1000:1000 /to'
 ```
 
+## Gallery thumbnails
+
+Every gallery upload also gets a small WebP copy, `<name>.thumb.webp`, next
+to it in `uploads/gallery`. The Home marquee shows the copy, and the lightbox
+shows the original. Photos uploaded before this feature have no copy until
+you run the backfill once, after the deploy that adds it:
+
+```sh
+cd ~/Met_Club/deploy/backend
+docker compose exec backend node api/scripts/backfillGalleryThumbnails.js
+```
+
+The backfill prints one line per thumbnail it makes, then
+`Gallery thumbnails: <n> created, <n> already present, <n> failed.` It only
+adds files and never changes the originals. It skips any photo that already
+has its thumbnail, so you can safely run it again. A `failed` line names a
+photo whose original file is missing or unreadable. The site then keeps
+showing that photo's original image. Until the backfill runs, the site shows
+the originals, as it did before.
+
 ## Rollback
 
 Pick a tag from `deployed-images.log`:

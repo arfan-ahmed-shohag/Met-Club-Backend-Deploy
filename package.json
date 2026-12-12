@@ -6,13 +6,14 @@
   "scripts": {
     "test": "node --import tsx --test tests/*.test.mjs",
     "dev": "npx tsx --watch src/server.ts",
-    "build": "prisma generate && tsup src/server.ts --format esm --platform node --target node20 --outDir api --external pg-native",
+    "build": "prisma generate && tsup src/server.ts src/scripts/backfillGalleryThumbnails.ts --format esm --platform node --target node20 --outDir api --external pg-native",
     "postinstall": "prisma generate",
     "start": "node api/server.js",
     "seed:home-videos": "tsx src/scripts/seedHomeVideos.ts",
     "seed:bilingual-blogs": "tsx src/scripts/seedBilingualBlogs.ts",
     "seed:stories": "tsx src/scripts/seedStories.ts",
-    "seed:pdf-resources": "tsx src/scripts/seedPdfResources.ts"
+    "seed:pdf-resources": "tsx src/scripts/seedPdfResources.ts",
+    "backfill:gallery-thumbnails": "tsx src/scripts/backfillGalleryThumbnails.ts"
   },
   "keywords": [],
   "author": "",
@@ -42,6 +43,7 @@
     "multer": "^1.4.5-lts.1",
     "pg": "^8.20.0",
     "prisma": "^7.6.0",
+    "sharp": "^0.35.6",
     "tsup": "^8.5.1"
   }
 }

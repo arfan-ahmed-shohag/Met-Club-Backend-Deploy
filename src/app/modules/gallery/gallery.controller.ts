@@ -1,22 +1,30 @@
 import type { Request, Response } from "express";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { catchAsync } from "../../../utils/catchAsync";
 import sendResponse from "../../../utils/responser";
 import AppError from "../../errors/appErrors";
 import { GalleryService } from "./gallery.service";
+import { createGalleryThumbnail, removeGalleryFile } from "./gallery.thumbnail";
 
 type UploadedFile = { filename: string };
 type UploadRequest = Request & { file?: UploadedFile };
-const galleryDirectory = path.join(process.cwd(), "uploads", "gallery");
 
-async function removeImageFile(imageUrl?: string | null) {
-  if (!imageUrl?.startsWith("/uploads/gallery/")) return;
-  const filename = path.basename(imageUrl);
+const UNREADABLE_IMAGE_MESSAGE = "This image could not be read";
+
+const removeFiles = async (...urls: (string | null | undefined)[]) => {
+  for (const url of urls) await removeGalleryFile(url);
+};
+
+/**
+ * Makes the thumbnail for a new upload. If the image can't be decoded the
+ * upload is removed and the request fails with 400.
+ */
+async function prepareUpload(file: UploadedFile) {
+  const imageUrl = `/uploads/gallery/${file.filename}`;
   try {
-    await fs.unlink(path.join(galleryDirectory, filename));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return { imageUrl, thumbnailUrl: await createGalleryThumbnail(imageUrl) };
+  } catch {
+    await removeFiles(imageUrl);
+    throw new AppError(400, UNREADABLE_IMAGE_MESSAGE);
   }
 }
 
@@ -47,24 +55,22 @@ const createGalleryImage = catchAsync(
     if (!req.file) throw new AppError(400, "Choose an image to upload");
     const alt = typeof req.body.alt === "string" ? req.body.alt.trim() : "";
     if (alt.length > 200) {
-      await removeImageFile(`/uploads/gallery/${req.file.filename}`);
+      await removeFiles(`/uploads/gallery/${req.file.filename}`);
       throw new AppError(
         400,
         "Image description must be 200 characters or fewer",
       );
     }
+    const files = await prepareUpload(req.file);
     try {
-      const result = await GalleryService.createGalleryImage(
-        `/uploads/gallery/${req.file.filename}`,
-        alt,
-      );
+      const result = await GalleryService.createGalleryImage(files, alt);
       sendResponse(res, {
         statusCode: 201,
         message: "Gallery image added successfully.",
         data: result,
       });
     } catch (error) {
-      await removeImageFile(`/uploads/gallery/${req.file.filename}`);
+      await removeFiles(files.imageUrl, files.thumbnailUrl);
       throw error;
     }
   },
@@ -75,28 +81,29 @@ const updateGalleryImage = catchAsync(
     const alt =
       typeof req.body.alt === "string" ? req.body.alt.trim() : undefined;
     if (alt !== undefined && alt.length > 200) {
-      if (req.file)
-        await removeImageFile(`/uploads/gallery/${req.file.filename}`);
+      if (req.file) await removeFiles(`/uploads/gallery/${req.file.filename}`);
       throw new AppError(
         400,
         "Image description must be 200 characters or fewer",
       );
     }
-    const result = await GalleryService.updateGalleryImage(
-      typeof req.params.id === "string" ? req.params.id : "",
-      {
-        ...(req.file
-          ? { imageUrl: `/uploads/gallery/${req.file.filename}` }
-          : {}),
-        ...(alt !== undefined ? { alt } : {}),
-      },
-    );
+    const files = req.file ? await prepareUpload(req.file) : null;
+    let result;
+    try {
+      result = await GalleryService.updateGalleryImage(
+        typeof req.params.id === "string" ? req.params.id : "",
+        { ...files, ...(alt !== undefined ? { alt } : {}) },
+      );
+    } catch (error) {
+      await removeFiles(files?.imageUrl, files?.thumbnailUrl);
+      throw error;
+    }
     if (!result) {
-      if (req.file)
-        await removeImageFile(`/uploads/gallery/${req.file.filename}`);
+      await removeFiles(files?.imageUrl, files?.thumbnailUrl);
       throw new AppError(404, "Gallery image not found");
     }
-    if (result.previousImageUrl) await removeImageFile(result.previousImageUrl);
+    if (result.previous)
+      await removeFiles(result.previous.imageUrl, result.previous.thumbnailUrl);
     sendResponse(res, {
       statusCode: 200,
       message: "Gallery image updated successfully.",
@@ -110,7 +117,7 @@ const deleteGalleryImage = catchAsync(async (req: Request, res: Response) => {
     typeof req.params.id === "string" ? req.params.id : "",
   );
   if (!deleted) throw new AppError(404, "Gallery image not found");
-  await removeImageFile(deleted.imageUrl);
+  await removeFiles(deleted.imageUrl, deleted.thumbnailUrl);
   sendResponse(res, {
     statusCode: 200,
     message: "Gallery image deleted successfully.",

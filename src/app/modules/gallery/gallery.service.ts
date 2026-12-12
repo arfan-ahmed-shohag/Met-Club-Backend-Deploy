@@ -1,5 +1,7 @@
 import { prisma } from "../../../lib/prisma";
 
+type GalleryFiles = { imageUrl: string; thumbnailUrl: string };
+
 const listGalleryImages = async (page: number, limit: number) => {
   const [items, total] = await prisma.$transaction([
     prisma.galleryImage.findMany({
@@ -12,12 +14,12 @@ const listGalleryImages = async (page: number, limit: number) => {
   return { items, total };
 };
 
-const createGalleryImage = (imageUrl: string, alt: string) =>
-  prisma.galleryImage.create({ data: { imageUrl, alt } });
+const createGalleryImage = (files: GalleryFiles, alt: string) =>
+  prisma.galleryImage.create({ data: { ...files, alt } });
 
 const updateGalleryImage = async (
   id: string,
-  input: { imageUrl?: string; alt?: string },
+  input: Partial<GalleryFiles> & { alt?: string },
 ) => {
   const current = await prisma.galleryImage.findUnique({ where: { id } });
   if (!current) return null;
@@ -25,7 +27,7 @@ const updateGalleryImage = async (
     where: { id },
     data: input,
   });
-  return { image, previousImageUrl: input.imageUrl ? current.imageUrl : null };
+  return { image, previous: input.imageUrl ? current : null };
 };
 
 const deleteGalleryImage = async (id: string) => {
