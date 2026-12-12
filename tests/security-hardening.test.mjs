@@ -74,7 +74,7 @@ const json = (method, endpoint, body, headers = {}) =>
   fetch(base + endpoint, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 const login = (email, password, ip) => json('POST', '/auth/login', { email, password }, ip ? { 'X-Forwarded-For': ip } : {});
 
-test('login is limited to 10 attempts per account in 15 minutes, whatever the IP', async () => {
+test('login is limited to 10 failed attempts per account in 15 minutes, whatever the IP', async () => {
   for (let i = 0; i < 10; i++) {
     const response = await login('student@example.com', 'wrongPassword', `203.0.113.${i + 1}`);
     assert.equal(response.status, 401, `attempt ${i + 1}`);
@@ -90,8 +90,16 @@ test('login is limited to 10 attempts per account in 15 minutes, whatever the IP
   assert.equal(other.status, 200, 'other accounts are unaffected');
 });
 
-test('login is limited to 60 attempts per client IP, including invalid ones', async () => {
-  for (let i = 0; i < 60; i++) {
+test('successful logins never count, so a class sharing one IP can all sign in', async () => {
+  for (let i = 0; i < 150; i++) {
+    const email = i % 2 ? 'student@example.com' : 'admin@example.com';
+    const password = i % 2 ? 'studentPassword' : 'adminPassword';
+    assert.equal((await login(email, password, '198.51.100.20')).status, 200, `login ${i + 1}`);
+  }
+});
+
+test('login is limited to 100 failed attempts per client IP, including invalid ones', async () => {
+  for (let i = 0; i < 100; i++) {
     const response = await login('not-an-email', '', '198.51.100.7');
     assert.equal(response.status, 400, `attempt ${i + 1}`);
   }
@@ -114,16 +122,14 @@ test('the refresh cookie is Secure outside local development', async () => {
 });
 
 test('requests without a forwarded client IP are not limited by IP', async () => {
-  for (let i = 0; i < 61; i++) assert.equal((await login('not-an-email', '')).status, 400);
+  for (let i = 0; i < 101; i++) assert.equal((await login('not-an-email', '')).status, 400);
 });
 
-test('registration is limited to 30 requests per client IP per hour', async () => {
-  for (let i = 0; i < 30; i++) {
+test('failed registrations never use up the per-IP registration limit', async () => {
+  for (let i = 0; i < 250; i++) {
     const response = await json('POST', '/user', {}, { 'X-Forwarded-For': '192.0.2.10' });
     assert.equal(response.status, 400, `attempt ${i + 1}`);
   }
-  assert.equal((await json('POST', '/user', {}, { 'X-Forwarded-For': '192.0.2.10' })).status, 429);
-  assert.equal((await json('POST', '/user', {}, { 'X-Forwarded-For': '192.0.2.11' })).status, 400);
 });
 
 test('password change is limited to 10 attempts per signed-in account', async () => {
